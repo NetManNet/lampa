@@ -5,10 +5,10 @@
     window.plugin_my_source_switch = true;
 
     var SOURCES = [
-        { id: 'tmdb', title: 'TMDB' },
-        { id: 'cub', title: 'CUB' },
         { id: 'filmix', title: 'Filmix' },
-        { id: 'pub', title: 'KinoPub' }
+        { id: 'pub', title: 'KinoPub' },
+        { id: 'tmdb', title: 'TMDB' },
+        { id: 'cub', title: 'CUB' }
     ];
 
     function openMenu() {
