@@ -12,23 +12,35 @@
 
         var html = e.object.activity.render();
         var row = html.find('.full-start-new__buttons');
-        if (!row.length || row.find('.my-mods').length) return;
+        if (!row.length || row.find('.my-proxy').length) return;
 
-        // Настоящая кнопка MODS's: ищем по надписи
+        var STANDARD = '.my-proxy, .my-trailer, .button--play, .button--book, .button--reaction, ' +
+            '.button--subscribe, .button--options, .view--torrent, .view--trailer';
+
+        // Настоящая кнопка MODS's: по слову mods в надписи или коде, иначе любая нестандартная
         function real() {
-            return html.find('.full-start__button').not('.my-mods').filter(function () {
-                return /mods/i.test($(this).text());
-            }).first();
+            var all = html.find('.full-start__button').not('.my-proxy');
+            var named = all.filter(function () {
+                return /mods/i.test(this.outerHTML);
+            });
+            return (named.length ? named : all.not(STANDARD)).first();
         }
 
-        var proxy = $('<div class="full-start__button selector my-mods">' +
+        var proxy = $('<div class="full-start__button selector my-proxy">' +
             '<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg>' +
             "<span>MODS's</span></div>");
 
         function send(event) {
             var button = real();
-            if (button.length) button.trigger(event);
-            else Lampa.Noty.show("MODS's ещё загружается");
+            if (button.length) return button.trigger(event);
+
+            var play = row.find('.button--play').not('.hide');
+            if (play.length) return play.trigger(event);
+
+            var names = html.find('.full-start__button').not('.my-proxy').map(function () {
+                return $(this).text().trim() || $(this).attr('class');
+            }).get();
+            Lampa.Noty.show('Кнопка не найдена. Есть: ' + names.join(', '), { time: 15000 });
         }
 
         proxy.on('hover:enter', function () { send('hover:enter'); });
@@ -47,7 +59,7 @@
 
         // если MODS's так и не появился (выключен), убираем свою кнопку
         setTimeout(function () {
-            if (!real().length) proxy.remove();
+            if (!real().length && row.find('.button--play').hasClass('hide')) proxy.remove();
         }, 15000);
 
         function focus() {
