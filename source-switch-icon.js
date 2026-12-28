@@ -12,7 +12,6 @@
         { id: 'cub', title: 'CUB', label: 'CB' }
     ];
 
-    var DEFAULT = 'filmix'; // каталог при запуске
     var picked = false;
 
     function available(id) {
@@ -26,7 +25,6 @@
             return;
         }
         picked = true;
-        Lampa.Storage.set('source', s.id);
         showMain(s.id, s.title);
     }
 
@@ -44,20 +42,23 @@
         else Lampa.Activity.push(page);
     }
 
-    // При каждом запуске возвращаем Filmix, когда MODS's его подключит
-    function openDefault() {
+    // Исправление запуска: ждём каталог из настроек и перезагружаем главную
+    function fixStart() {
+        var saved = Lampa.Storage.get('source', 'tmdb');
+        if (saved === 'tmdb' || saved === 'cub') return;
+
         var tries = 0;
         var timer = setInterval(function () {
             var active = Lampa.Activity.active();
             // ждём не дольше 20 секунд
             if (++tries > 40) clearInterval(timer);
-            if (!available(DEFAULT) || !active) return;
+            if (!available(saved) || !active) return;
             clearInterval(timer);
 
             // если уже выбрали другой каталог или ушли с главной, не мешаем
             if (picked || active.component !== 'main') return;
-            Lampa.Storage.set('source', DEFAULT);
-            showMain(DEFAULT, 'Filmix');
+            var found = SOURCES.filter(function (s) { return s.id === saved; })[0];
+            showMain(saved, found ? found.title : saved);
         }, 500);
     }
 
@@ -86,11 +87,8 @@
 
     function start() {
         addButtons();
-        openDefault();
+        fixStart();
     }
-
-    // сразу, чтобы Lampa по возможности стартовала с Filmix
-    Lampa.Storage.set('source', DEFAULT);
 
     if (window.appready) start();
     else Lampa.Listener.follow('app', function (e) {
