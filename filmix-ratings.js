@@ -95,65 +95,6 @@
         }
     }
 
-    // Проставляем оценки в данные рядов до того, как Lampa их нарисует
-    function fill(data, ready) {
-        var cards = [];
-        [].concat(data || []).forEach(function (row) {
-            if (row && row.results) cards = cards.concat(row.results);
-        });
-        cards = cards.filter(function (c) {
-            // только настоящие карточки Filmix
-            return c && c.source === 'filmix' && (c.original_name || c.original_title || c.name || c.title);
-        });
-
-        var left = cards.length, finished = false;
-        var timer = setTimeout(finish, 7000); // дольше не ждём
-
-        function finish() {
-            if (finished) return;
-            finished = true;
-            clearTimeout(timer);
-            ready(data);
-        }
-
-        function set(card) {
-            var vote = cache['f' + card.id];
-            if (vote) card.vote_average = parseFloat(vote);
-            if (--left === 0) finish();
-        }
-
-        if (!left || !filmix()) return finish();
-        cards.forEach(function (card) {
-            var id = 'f' + card.id;
-            if (id in cache) return set(card);
-            queue.push({ card: card, id: id, after: function () { set(card); } });
-        });
-        pump();
-    }
-
-    function wrap(name) {
-        var original = Lampa.Api[name];
-        if (!original) return;
-
-        Lampa.Api[name] = function (params, oncomplete, onerror) {
-            if (!params || params.source !== 'filmix') return original.apply(this, arguments);
-
-            function deliver(ok) {
-                return function (data) {
-                    // в категории список лежит прямо в data.results
-                    if (data && data.results) return fill([data], function () { ok(data); });
-                    fill(data, ok);
-                };
-            }
-
-            var call = original.call(this, params, deliver(oncomplete), onerror);
-            if (typeof call !== 'function') return call;
-            return function (ok, fail) {
-                call(deliver(ok), fail);
-            };
-        };
-    }
-
     function handle(el) {
         var card = el.card_data;
         if (!card || el.my_rated) return;
@@ -183,7 +124,7 @@
             var sources = Lampa.Api.sources || {};
             var cards = $('.card').toArray().filter(function (el) { return el.card_data; });
             var first = cards.length ? cards[0].card_data : {};
-            Lampa.Noty.show('Оценки v8: источники ' + Object.keys(sources).join('/') +
+            Lampa.Noty.show('Оценки v9: источники ' + Object.keys(sources).join('/') +
                 '; постеров ' + cards.length + ', источник постера ' + first.source +
                 '; запросов ' + stat.asked + ', ответов ' + stat.filmix + ', imdb ' + stat.imdb +
                 ', оценок ' + stat.vote + ', нарисовано ' + stat.drawn +
@@ -191,9 +132,6 @@
         }
         setTimeout(report, 8000);
         setTimeout(report, 40000);
-        wrap('main');
-        wrap('category');
-        wrap('list');
         var timer;
         new MutationObserver(function () {
             clearTimeout(timer);
