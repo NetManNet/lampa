@@ -4,8 +4,9 @@
     if (window.plugin_my_filmix_ratings) return;
     window.plugin_my_filmix_ratings = true;
 
-    var KEY = 'my_filmix_ratings3';
-    var cache, queue = [], running = 0;
+    var KEY = 'my_filmix_ratings5';
+    var cache, queue = [], running = 0, waiting = null;
+    var stat = { cards: 0, asked: 0, filmix: 0, imdb: 0, vote: 0, drawn: 0, error: '' };
 
     function clean(text) {
         return String(text || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/g, '');
@@ -17,6 +18,13 @@
         var badge = view.find('.card__vote');
         if (!badge.length) badge = $('<div class="card__vote"></div>').appendTo(view);
         badge.text(vote);
+        stat.drawn++;
+    }
+
+    // Filmix подключается MODS's не сразу
+    function filmix() {
+        var source = Lampa.Api.sources && Lampa.Api.sources.filmix;
+        return source && source.full ? source : null;
     }
 
     function lookup(task, done) {
@@ -42,26 +50,42 @@
         }
 
         // из Filmix берём imdb_id, по нему из TMDB точную оценку
-        Lampa.Api.sources.filmix.full({
+        stat.asked++;
+        try {
+        filmix().full({
             source: 'filmix',
             id: card.id,
             method: card.type === 'tv' || card.name ? 'tv' : 'movie',
             card: card
         }, function (data) {
+            stat.filmix++;
             var imdb = data && data.movie && data.movie.imdb_id;
+            if (imdb) stat.imdb++;
             if (!imdb) return save('');
 
             var url = Lampa.TMDB.api('find/' + imdb + '?external_source=imdb_id&api_key=' + Lampa.TMDB.key());
             new Lampa.Reguest().silent(url, function (found) {
                 var all = [].concat((found && found.movie_results) || [], (found && found.tv_results) || []);
                 var vote = all[0] && all[0].vote_average;
+                if (vote > 0) stat.vote++;
                 save(vote > 0 ? vote.toFixed(1) : '');
-            }, complete);
-        }, complete);
+            }, function () { stat.error = 'TMDB не ответил'; complete(); });
+        }, function () { stat.error = 'Filmix не ответил'; complete(); });
+        } catch (err) {
+            stat.error = String(err && err.message || err);
+            complete();
+        }
     }
 
     // не больше четырёх запросов одновременно
     function pump() {
+        if (queue.length && !filmix()) {
+            if (!waiting) waiting = setTimeout(function () {
+                waiting = null;
+                pump();
+            }, 1000);
+            return;
+        }
         while (running < 4 && queue.length) {
             running++;
             lookup(queue.shift(), function () {
@@ -78,7 +102,8 @@
             if (row && row.results) cards = cards.concat(row.results);
         });
         cards = cards.filter(function (c) {
-            return c && (c.original_name || c.original_title || c.name || c.title);
+            // только настоящие карточки Filmix
+            return c && c.source === 'filmix' && (c.original_name || c.original_title || c.name || c.title);
         });
 
         var left = cards.length, finished = false;
@@ -97,7 +122,7 @@
             if (--left === 0) finish();
         }
 
-        if (!left) return finish();
+        if (!left || !filmix()) return finish();
         cards.forEach(function (card) {
             var id = 'f' + card.id;
             if (id in cache) return set(card);
@@ -137,6 +162,7 @@
         if (source !== 'filmix' || !(card.original_name || card.original_title || card.name || card.title)) return;
 
         el.my_rated = true;
+        stat.cards++;
         var id = 'f' + card.id;
         if (id in cache) return draw(el, cache[id]);
         queue.push({ el: el, card: card, id: id });
