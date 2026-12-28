@@ -178,6 +178,19 @@
     function start() {
         cache = Lampa.Storage.get(KEY, {}) || {};
         if (Array.isArray(cache)) cache = {};
+        // временный отчёт на экране
+        function report() {
+            var sources = Lampa.Api.sources || {};
+            var cards = $('.card').toArray().filter(function (el) { return el.card_data; });
+            var first = cards.length ? cards[0].card_data : {};
+            Lampa.Noty.show('Оценки v8: источники ' + Object.keys(sources).join('/') +
+                '; постеров ' + cards.length + ', источник постера ' + first.source +
+                '; запросов ' + stat.asked + ', ответов ' + stat.filmix + ', imdb ' + stat.imdb +
+                ', оценок ' + stat.vote + ', нарисовано ' + stat.drawn +
+                (stat.error ? '; ошибка: ' + stat.error : ''), { time: 20000 });
+        }
+        setTimeout(report, 8000);
+        setTimeout(report, 40000);
         wrap('main');
         wrap('category');
         wrap('list');
