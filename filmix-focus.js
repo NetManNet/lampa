@@ -31,9 +31,15 @@
             Lampa.Controller.collectionFocus(first, html);
         }
 
-        // кнопка MODS's может появиться чуть позже самой карточки
-        [50, 300, 800, 1500].forEach(function (delay) {
-            setTimeout(fix, delay);
-        });
+        // реагируем в тот же миг, когда фокус появляется на «Избранном»
+        var row = html.find('.full-start-new__buttons')[0];
+        if (row) {
+            var watcher = new MutationObserver(fix);
+            watcher.observe(row, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+            setTimeout(function () {
+                watcher.disconnect();
+            }, 2000);
+        }
+        fix();
     });
 })();
