@@ -4,7 +4,7 @@
     if (window.plugin_my_filmix_ratings) return;
     window.plugin_my_filmix_ratings = true;
 
-    var KEY = 'my_filmix_ratings';
+    var KEY = 'my_filmix_ratings3';
     var cache, queue = [], running = 0;
 
     function clean(text) {
@@ -21,39 +21,112 @@
 
     function lookup(task, done) {
         var card = task.card;
-        var tv = !!(card.name || card.original_name);
-        var name = card.original_name || card.original_title || card.name || card.title;
-        var year = parseInt(card.first_air_date || card.release_date || card.year, 10);
-        var url = Lampa.TMDB.api('search/' + (tv ? 'tv' : 'movie') + '?query=' + encodeURIComponent(name) +
-            '&api_key=' + Lampa.TMDB.key() + '&language=ru');
+        var finished = false;
+        var timer = setTimeout(complete, 10000);
 
-        new Lampa.Reguest().silent(url, function (found) {
-            var match = ((found && found.results) || []).filter(function (item) {
-                var same = [item.original_title, item.original_name, item.title, item.name].some(function (n) {
-                    return n && clean(n) === clean(name);
-                });
-                var itemYear = parseInt(item.release_date || item.first_air_date, 10);
-                return same && (!year || !itemYear || Math.abs(year - itemYear) <= 1);
-            })[0];
-            var vote = match && match.vote_average ? match.vote_average.toFixed(1) : '';
+        function complete() {
+            if (finished) return;
+            finished = true;
+            clearTimeout(timer);
+            if (task.after) task.after();
+            else draw(task.el, cache[task.id]);
+            done();
+        }
+
+        function save(vote) {
             cache[task.id] = vote;
             var ids = Object.keys(cache);
             if (ids.length > 600) delete cache[ids[0]];
             Lampa.Storage.set(KEY, cache);
-            draw(task.el, vote);
-            done();
-        }, done);
+            complete();
+        }
+
+        // из Filmix берём imdb_id, по нему из TMDB точную оценку
+        Lampa.Api.sources.filmix.full({
+            source: 'filmix',
+            id: card.id,
+            method: card.type === 'tv' || card.name ? 'tv' : 'movie',
+            card: card
+        }, function (data) {
+            var imdb = data && data.movie && data.movie.imdb_id;
+            if (!imdb) return save('');
+
+            var url = Lampa.TMDB.api('find/' + imdb + '?external_source=imdb_id&api_key=' + Lampa.TMDB.key());
+            new Lampa.Reguest().silent(url, function (found) {
+                var all = [].concat((found && found.movie_results) || [], (found && found.tv_results) || []);
+                var vote = all[0] && all[0].vote_average;
+                save(vote > 0 ? vote.toFixed(1) : '');
+            }, complete);
+        }, complete);
     }
 
-    // не больше трёх запросов одновременно
+    // не больше четырёх запросов одновременно
     function pump() {
-        while (running < 3 && queue.length) {
+        while (running < 4 && queue.length) {
             running++;
             lookup(queue.shift(), function () {
                 running--;
                 pump();
             });
         }
+    }
+
+    // Проставляем оценки в данные рядов до того, как Lampa их нарисует
+    function fill(data, ready) {
+        var cards = [];
+        [].concat(data || []).forEach(function (row) {
+            if (row && row.results) cards = cards.concat(row.results);
+        });
+        cards = cards.filter(function (c) {
+            return c && (c.original_name || c.original_title || c.name || c.title);
+        });
+
+        var left = cards.length, finished = false;
+        var timer = setTimeout(finish, 7000); // дольше не ждём
+
+        function finish() {
+            if (finished) return;
+            finished = true;
+            clearTimeout(timer);
+            ready(data);
+        }
+
+        function set(card) {
+            var vote = cache['f' + card.id];
+            if (vote) card.vote_average = parseFloat(vote);
+            if (--left === 0) finish();
+        }
+
+        if (!left) return finish();
+        cards.forEach(function (card) {
+            var id = 'f' + card.id;
+            if (id in cache) return set(card);
+            queue.push({ card: card, id: id, after: function () { set(card); } });
+        });
+        pump();
+    }
+
+    function wrap(name) {
+        var original = Lampa.Api[name];
+        if (!original) return;
+
+        Lampa.Api[name] = function (params, oncomplete, onerror) {
+            if (!params || params.source !== 'filmix') return original.apply(this, arguments);
+
+            function deliver(ok) {
+                return function (data) {
+                    // в категории список лежит прямо в data.results
+                    if (data && data.results) return fill([data], function () { ok(data); });
+                    fill(data, ok);
+                };
+            }
+
+            var call = original.call(this, params, deliver(oncomplete), onerror);
+            if (typeof call !== 'function') return call;
+            return function (ok, fail) {
+                call(deliver(ok), fail);
+            };
+        };
     }
 
     function handle(el) {
@@ -79,6 +152,9 @@
     function start() {
         cache = Lampa.Storage.get(KEY, {}) || {};
         if (Array.isArray(cache)) cache = {};
+        wrap('main');
+        wrap('category');
+        wrap('list');
         var timer;
         new MutationObserver(function () {
             clearTimeout(timer);
