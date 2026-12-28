@@ -5,7 +5,6 @@
     window.plugin_my_new_episodes = true;
 
     var KEY = 'my_new_episodes';
-    var button;
 
     function load() {
         var data = Lampa.Storage.get(KEY, {});
@@ -74,41 +73,33 @@
         return list;
     }
 
-    function fresh() {
-        var data = load();
-        return shows().filter(function (card) {
-            return data[key(card)] && data[key(card)].unread;
+    // Уведомление в стандартный колокольчик Lampa
+    function notify(card, season, episode) {
+        Lampa.Notice.pushNotice('lampa', {
+            id: 'ep:' + key(card) + ':' + season + ':' + episode,
+            from: 'new-episodes',
+            title: nameOf(card),
+            text: 'Вышла новая серия: сезон ' + season + ', серия ' + episode,
+            time: Date.now(),
+            card: card,
+            method: 'tv'
         });
-    }
-
-    function updateButton() {
-        if (button) button.find('.my-count').text(fresh().length || '');
     }
 
     function check() {
         var queue = shows();
-        var found = 0;
 
         function next() {
             var card = queue.shift();
-            if (!card) {
-                updateButton();
-                if (found) Lampa.Noty.show('Вышли новые серии. Сериалов: ' + found);
-                return;
-            }
+            if (!card) return;
             tmdbId(card, function (id) { api('tv/' + id, function (info) {
                 var ep = info && info.last_episode_to_air;
                 if (ep) {
                     var data = load();
                     var code = ep.season_number * 1000 + ep.episode_number;
                     var old = data[key(card)];
-                    var isNew = !!old && code > old.code;
-                    if (isNew) found++;
-                    data[key(card)] = {
-                        code: code,
-                        unread: isNew || !!(old && old.unread),
-                        text: 'Сезон ' + ep.season_number + ', серия ' + ep.episode_number
-                    };
+                    if (old && code > old.code) notify(card, ep.season_number, ep.episode_number);
+                    data[key(card)] = { code: code };
                     save(data);
                 }
                 next();
@@ -117,49 +108,7 @@
         next();
     }
 
-    function openList() {
-        var controller = Lampa.Controller.enabled().name;
-        var data = load();
-        var items = fresh().map(function (card) {
-            return { title: nameOf(card), subtitle: data[key(card)].text, card: card };
-        });
-
-        if (!items.length) {
-            Lampa.Noty.show('Новых серий пока нет');
-            return;
-        }
-
-        Lampa.Select.show({
-            title: 'Новые серии',
-            items: items,
-            onSelect: function (item) {
-                Lampa.Controller.toggle(controller);
-                var current = load();
-                current[key(item.card)].unread = false;
-                save(current);
-                updateButton();
-                Lampa.Activity.push({
-                    component: 'full',
-                    id: item.card.id,
-                    method: 'tv',
-                    card: item.card,
-                    source: item.card.source || 'tmdb'
-                });
-            },
-            onBack: function () {
-                Lampa.Controller.toggle(controller);
-            }
-        });
-    }
-
     function start() {
-        button = $('<div class="head__action selector">' +
-            '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2">' +
-            '<path d="M6 16V10a6 6 0 0 1 12 0v6l2 2H4zM10 21h4"/></svg>' +
-            '<span class="my-count"></span></div>');
-        button.on('hover:enter', openList);
-        $('.head__actions').prepend(button);
-        updateButton();
         setTimeout(check, 5000);
     }
 
