@@ -4,6 +4,8 @@
     if (window.plugin_my_filmix_focus) return;
     window.plugin_my_filmix_focus = true;
 
+    var REAL = '.view--modss_online';
+
     Lampa.Listener.follow('full', function (e) {
         if (e.type !== 'complite') return;
 
@@ -12,65 +14,69 @@
 
         var html = e.object.activity.render();
         var row = html.find('.full-start-new__buttons');
-        if (!row.length || row.find('.my-proxy').length) return;
+        if (!row.length) return;
 
-        var STANDARD = '.my-proxy, .my-trailer, .button--play, .button--book, .button--reaction, ' +
-            '.button--subscribe, .button--options, .view--torrent, .view--trailer';
+        var pressed = false; // нажали на заглушку до загрузки MODS's
+        var tries = 0;
+        var timer;
 
-        // Настоящая кнопка MODS's: по слову mods в надписи или коде, иначе любая нестандартная
-        function real() {
-            var all = html.find('.full-start__button').not('.my-proxy');
-            var named = all.filter(function () {
-                return /mods/i.test(this.outerHTML);
-            });
-            return (named.length ? named : all.not(STANDARD)).first();
-        }
-
-        var proxy = $('<div class="full-start__button selector my-proxy">' +
+        // Заглушка на месте будущей кнопки MODS's
+        var stub = $('<div class="full-start__button selector my-stub">' +
             '<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></svg>' +
-            "<span>MODS's</span></div>");
+            '<span>MODS</span></div>');
+        stub.on('hover:enter', function () {
+            pressed = true;
+            Lampa.Noty.show('Открою, как только загрузится');
+        });
 
-        function send(event) {
-            var button = real();
-            if (button.length) return button.trigger(event);
-
-            var play = row.find('.button--play').not('.hide');
-            if (play.length) return play.trigger(event);
-
-            var names = html.find('.full-start__button').not('.my-proxy').map(function () {
-                return $(this).text().trim() || $(this).attr('class');
-            }).get();
-            Lampa.Noty.show('Кнопка не найдена. Есть: ' + names.join(', '), { time: 15000 });
+        function active() {
+            return Lampa.Activity.active().activity === e.object.activity &&
+                Lampa.Controller.enabled().name === 'full_start';
         }
 
-        proxy.on('hover:enter', function () { send('hover:enter'); });
-        proxy.on('hover:long', function () { send('hover:long'); });
-        row.prepend(proxy);
-
-        // когда настоящая кнопка появилась в ряду, прячем её, остаётся наша
-        function hideReal() {
-            var button = real();
-            if (button.length && !button.hasClass('hide') && button.closest(row).length) button.addClass('hide');
+        function focus(button) {
+            if (!active()) return;
+            Lampa.Controller.collectionSet(html);
+            button.trigger('hover:focus'); // Lampa запоминает эту кнопку
+            Lampa.Controller.collectionFocus(button[0], html);
         }
 
-        var watcher = new MutationObserver(hideReal);
-        watcher.observe(row[0], { childList: true, subtree: true });
-        hideReal();
-
-        // если MODS's так и не появился (выключен), убираем свою кнопку
-        setTimeout(function () {
-            if (!real().length && row.find('.button--play').hasClass('hide')) proxy.remove();
-        }, 15000);
-
-        function focus() {
-            if (Lampa.Activity.active().activity !== e.object.activity) return;
-            if (Lampa.Controller.enabled().name !== 'full_start') return;
+        // фокус можно забирать с заглушки, «Избранного» или когда его нет
+        function free() {
             var now = row.find('.focus');
-            if (now.length && !now.hasClass('button--book')) return;
-            proxy.trigger('hover:focus');
-            Lampa.Controller.collectionFocus(proxy[0], html);
+            return !now.length || now.is('.my-stub, .button--book');
         }
-        focus();
-        setTimeout(focus, 50);
+
+        function swap() {
+            var real = row.find(REAL).not('.hide').first();
+            if (!real.length) return false;
+            var take = free();
+            var run = pressed && active();
+            stub.remove();
+            if (take) focus(real);
+            if (run) real.trigger('hover:enter');
+            return true;
+        }
+
+        if (row.find(REAL).length) {
+            if (free()) focus(row.find(REAL).first());
+            return;
+        }
+
+        row.prepend(stub);
+        setTimeout(function () {
+            if (stub.parent().length && free()) focus(stub);
+        }, 0);
+
+        timer = setInterval(function () {
+            if (swap()) return clearInterval(timer);
+            // MODS's выключен или не ответил за 15 секунд
+            if (++tries > 150) {
+                clearInterval(timer);
+                var take = row.find('.my-stub.focus').length;
+                stub.remove();
+                if (take) focus(row.find('.selector').not('.hide').first());
+            }
+        }, 100);
     });
 })();
