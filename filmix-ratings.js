@@ -4,9 +4,9 @@
     if (window.plugin_my_filmix_ratings) return;
     window.plugin_my_filmix_ratings = true;
 
-    var KEY = 'my_filmix_ratings10';
+    var KEY = 'my_filmix_ratings13';
     var cache = {}, queue = [], running = 0;
-    var stat = { seen: 0, asked: 0, answered: 0, drawn: 0, error: '' };
+    var stat = { seen: 0, asked: 0, answered: 0, drawn: 0, spare: 0, error: '' };
 
     function clean(text) {
         return String(text || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/g, '');
@@ -49,10 +49,11 @@
         new Lampa.Reguest().silent(url, function (found) {
             stat.answered++;
             var match = pick(found && found.results, task.film);
-            cache[task.id] = match && match.vote_average > 0 ? match.vote_average.toFixed(1) : '';
-            var ids = Object.keys(cache);
-            if (ids.length > 600) delete cache[ids[0]];
-            Lampa.Storage.set(KEY, cache);
+            if (match && match.vote_average > 0) store(task.id, match.vote_average.toFixed(1));
+            else if (task.card) {
+                spare.push(task);
+                fromFilmix();
+            } else store(task.id, '');
             scan(); // постер мог перерисоваться
             done();
         }, function () {
@@ -62,6 +63,59 @@
     }
 
     var waiting = {};
+
+    // Запасные оценки из Filmix: строго по одной, чтобы он успевал отвечать
+    var spare = [], busy = false, fails = 0;
+
+    function store(id, vote) {
+        cache[id] = vote;
+        var ids = Object.keys(cache);
+        if (ids.length > 600) delete cache[ids[0]];
+        Lampa.Storage.set(KEY, cache);
+    }
+
+    function fromFilmix() {
+        var source = Lampa.Api.sources && Lampa.Api.sources.filmix;
+        var active = Lampa.Activity.active();
+        // в открытой карточке не мешаем, после 5 неудач подряд прекращаем
+        if (busy || fails >= 5 || !spare.length || !source || !source.full ||
+            !active || active.component === 'full') return;
+
+        busy = true;
+        var task = spare.shift();
+        var finished = false;
+        var timer = setTimeout(function () { finish(null); }, 10000);
+
+        function finish(movie) {
+            if (finished) return;
+            finished = true;
+            clearTimeout(timer);
+            if (movie) {
+                fails = 0;
+                var kp = parseFloat(movie.kp_rating);
+                var fx = parseFloat(movie.vote_average);
+                var vote = fx > 0 ? 'FX ' + fx.toFixed(1) : kp > 0 ? 'КП ' + kp.toFixed(1) : '';
+                store(task.id, vote);
+                stat.spare++;
+                scan();
+            } else fails++;
+            setTimeout(function () {
+                busy = false;
+                fromFilmix();
+            }, 700);
+        }
+
+        try {
+            source.full({
+                source: 'filmix',
+                id: task.card.id,
+                method: task.card.type === 'tv' || task.card.name ? 'tv' : 'movie',
+                card: task.card
+            }, function (data) { finish(data && data.movie); }, function () { finish(null); });
+        } catch (err) {
+            finish(null);
+        }
+    }
 
     // не больше двух запросов одновременно
     function pump() {
@@ -86,9 +140,10 @@
             if (id in cache) return draw(this, cache[id]);
             if (waiting[id]) return;
             waiting[id] = true;
-            queue.push({ id: id, film: film });
+            queue.push({ id: id, film: film, card: this.card_data && this.card_data.id ? this.card_data : null });
         });
         pump();
+        fromFilmix();
     }
 
     function start() {
@@ -107,8 +162,8 @@
 
         // временный отчёт на экране
         setTimeout(function () {
-            Lampa.Noty.show('Оценки v10: постеров ' + $('.card').length + ', замечено ' + stat.seen +
-                ', запросов ' + stat.asked + ', ответов ' + stat.answered + ', нарисовано ' + stat.drawn +
+            Lampa.Noty.show('Оценки v13: постеров ' + $('.card').length + ', замечено ' + stat.seen +
+                ', запросов ' + stat.asked + ', ответов ' + stat.answered + ', нарисовано ' + stat.drawn + ', из Filmix ' + stat.spare +
                 (stat.error ? '; ' + stat.error : ''), { time: 20000 });
         }, 30000);
     }
