@@ -1,10 +1,11 @@
+
 (function () {
     'use strict';
 
     if (window.plugin_my_filmix_ratings) return;
     window.plugin_my_filmix_ratings = true;
 
-    var KEY = 'my_filmix_ratings13';
+    var KEY = 'my_filmix_ratings14';
     var cache = {}, queue = [], running = 0;
     var stat = { seen: 0, asked: 0, answered: 0, drawn: 0, spare: 0, error: '' };
 
@@ -54,7 +55,7 @@
                 spare.push(task);
                 fromFilmix();
             } else store(task.id, '');
-            scan(); // постер мог перерисоваться
+            scan();
             done();
         }, function () {
             stat.error = 'TMDB не ответил';
@@ -74,9 +75,20 @@
         Lampa.Storage.set(KEY, cache);
     }
 
+    // Filmix, затем КиноПоиск, затем IMDb
+    function backup(movie) {
+        var list = [['FX ', movie.vote_average], ['КП ', movie.kp_rating], ['IMDb ', movie.imdb_rating]];
+        for (var i = 0; i < list.length; i++) {
+            var n = parseFloat(list[i][1]);
+            if (n > 0) return list[i][0] + n.toFixed(1);
+        }
+        return '';
+    }
+
     function fromFilmix() {
         var source = Lampa.Api.sources && Lampa.Api.sources.filmix;
         var active = Lampa.Activity.active();
+
         // в открытой карточке не мешаем, после 5 неудач подряд прекращаем
         if (busy || fails >= 5 || !spare.length || !source || !source.full ||
             !active || active.component === 'full') return;
@@ -92,13 +104,12 @@
             clearTimeout(timer);
             if (movie) {
                 fails = 0;
-                var kp = parseFloat(movie.kp_rating);
-                var fx = parseFloat(movie.vote_average);
-                var vote = fx > 0 ? 'FX ' + fx.toFixed(1) : kp > 0 ? 'КП ' + kp.toFixed(1) : '';
+                var vote = backup(movie);
                 store(task.id, vote);
                 stat.spare++;
                 scan();
             } else fails++;
+
             setTimeout(function () {
                 busy = false;
                 fromFilmix();
@@ -142,6 +153,7 @@
             waiting[id] = true;
             queue.push({ id: id, film: film, card: this.card_data && this.card_data.id ? this.card_data : null });
         });
+
         pump();
         fromFilmix();
     }
@@ -149,6 +161,22 @@
     function start() {
         cache = Lampa.Storage.get(KEY, {}) || {};
         if (Array.isArray(cache)) cache = {};
+
+        // оценки из открытой карточки запоминаем для постера
+        Lampa.Listener.follow('full', function (e) {
+            if (e.type !== 'complite') return;
+            var movie = e.data && e.data.movie;
+            if (!movie || (movie.source || e.object.source) !== 'filmix') return;
+            var year = parseInt(movie.release_date || movie.first_air_date, 10) || 0;
+            var id = clean(movie.title || movie.name) + '_' + year;
+            var vote = backup(movie);
+            // оценку TMDB (просто цифра) не заменяем
+            if (vote && !/^[0-9]/.test(cache[id] || '')) store(id, vote);
+        });
+
+        Lampa.Listener.follow('activity', function () {
+            setTimeout(scan, 700);
+        });
 
         var timer;
         new MutationObserver(function () {
@@ -158,14 +186,8 @@
                 scan();
             }, 500);
         }).observe(document.body, { childList: true, subtree: true });
-        scan();
 
-        // временный отчёт на экране
-        setTimeout(function () {
-            Lampa.Noty.show('Оценки v13: постеров ' + $('.card').length + ', замечено ' + stat.seen +
-                ', запросов ' + stat.asked + ', ответов ' + stat.answered + ', нарисовано ' + stat.drawn + ', из Filmix ' + stat.spare +
-                (stat.error ? '; ' + stat.error : ''), { time: 20000 });
-        }, 30000);
+        scan();
     }
 
     if (window.appready) start();
