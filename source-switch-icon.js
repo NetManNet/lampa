@@ -6,8 +6,8 @@
 
     // Порядок кнопок слева направо
     var SOURCES = [
-        { id: 'filmix', title: 'Filmix', label: 'FX' },
-        { id: 'pub', title: 'KinoPub', label: 'KP' },
+        { id: 'filmix', title: 'FILMIX', label: 'FX' },
+        { id: 'pub', title: 'KINOPUB', label: 'KP' },
         { id: 'tmdb', title: 'TMDB', label: 'TM' },
         { id: 'cub', title: 'CUB', label: 'CB' }
     ];
