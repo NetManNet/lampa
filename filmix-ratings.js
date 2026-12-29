@@ -5,7 +5,7 @@
     if (window.plugin_my_filmix_ratings) return;
     window.plugin_my_filmix_ratings = true;
 
-    var KEY = 'my_filmix_ratings14';
+    var KEY = 'my_filmix_ratings17';
     var cache = {}, queue = [], running = 0;
     var stat = { seen: 0, asked: 0, answered: 0, drawn: 0, spare: 0, error: '' };
 
@@ -32,14 +32,44 @@
     }
 
     function pick(results, film) {
-        return (results || []).filter(function (item) {
+        var list = (results || []).filter(function (item) { return item.media_type !== 'person'; });
+        var start = clean(film.title);
+        return list.filter(function (item) {
             if (item.media_type === 'person') return false;
             var same = [item.title, item.name, item.original_title, item.original_name].some(function (n) {
                 return n && (clean(n) === clean(film.title) || (film.original && clean(n) === clean(film.original)));
             });
             var year = parseInt(item.release_date || item.first_air_date, 10);
             return same && (!film.year || !year || Math.abs(film.year - year) <= 1);
+        })[0] || list.filter(function (item) {
+            var year = parseInt(item.release_date || item.first_air_date, 10);
+            var name = clean(item.title || item.name);
+            return start.length >= 6 && film.year && year === film.year && name.indexOf(start) === 0;
         })[0];
+    }
+
+    // IMDb и КиноПоиск от CUB по номеру TMDB, Filmix не нужен
+    function fromCub(item, ok, fail) {
+        var type = item.media_type === 'tv' ? 'tv' : 'movie';
+        var url = 'https://tmdb.' + Lampa.Manifest.cub_domain + '/3/' + type + '/' + item.id +
+            '?api_key=' + Lampa.TMDB.key() +
+            '&append_to_response=content_ratings,release_dates,external_ids,keywords,alternative_titles,images' +
+            '&language=ru';
+        var request = new Lampa.Reguest();
+        request.timeout(8000);
+        request.native(url, function (data) {
+            var kp = parseFloat(data && data.kp_rating);
+            var imdb = parseFloat(data && data.imdb_rating);
+            var vote = kp > 0 ? 'КП ' + kp.toFixed(1) : imdb > 0 ? 'IMDb ' + imdb.toFixed(1) : '';
+            if (vote) ok(vote);
+            else fail();
+        }, fail, false, { dataType: 'json' });
+    }
+
+    function askFilmix(task) {
+        if (!task.card) return store(task.id, '');
+        spare.push(task);
+        fromFilmix();
     }
 
     function lookup(task, done) {
@@ -51,10 +81,16 @@
             stat.answered++;
             var match = pick(found && found.results, task.film);
             if (match && match.vote_average > 0) store(task.id, match.vote_average.toFixed(1));
-            else if (task.card) {
-                spare.push(task);
-                fromFilmix();
-            } else store(task.id, '');
+            else if (match) {
+                return fromCub(match, function (vote) {
+                    store(task.id, vote);
+                    scan();
+                    done();
+                }, function () {
+                    askFilmix(task);
+                    done();
+                });
+            } else askFilmix(task);
             scan();
             done();
         }, function () {
@@ -90,11 +126,22 @@
         var active = Lampa.Activity.active();
 
         // в открытой карточке не мешаем, после 5 неудач подряд прекращаем
-        if (busy || fails >= 5 || !spare.length || !source || !source.full ||
+        if (busy || !spare.length || !source || !source.full ||
             !active || active.component === 'full') return;
 
         busy = true;
-        var task = spare.shift();
+
+        // сначала то, что сейчас на экране
+        var best = 0;
+        spare.some(function (t, i) {
+            if (!t.el || !document.body.contains(t.el)) return false;
+            var box = t.el.getBoundingClientRect();
+            var seen = box.width && box.bottom > 0 && box.right > 0 &&
+                box.top < window.innerHeight && box.left < window.innerWidth;
+            if (seen) best = i;
+            return seen;
+        });
+        var task = spare.splice(best, 1)[0];
         var finished = false;
         var timer = setTimeout(function () { finish(null); }, 10000);
 
@@ -108,12 +155,16 @@
                 store(task.id, vote);
                 stat.spare++;
                 scan();
-            } else fails++;
+            } else {
+                fails++;
+                task.tries = (task.tries || 0) + 1;
+                if (task.tries < 3) spare.push(task);
+            }
 
             setTimeout(function () {
                 busy = false;
                 fromFilmix();
-            }, 700);
+            }, fails >= 5 ? 30000 : 700); // много неудач подряд: передышка
         }
 
         try {
@@ -151,7 +202,7 @@
             if (id in cache) return draw(this, cache[id]);
             if (waiting[id]) return;
             waiting[id] = true;
-            queue.push({ id: id, film: film, card: this.card_data && this.card_data.id ? this.card_data : null });
+            queue.push({ id: id, el: this, film: film, card: this.card_data && this.card_data.id ? this.card_data : null });
         });
 
         pump();
@@ -166,14 +217,36 @@
         Lampa.Listener.follow('full', function (e) {
             if (e.type !== 'complite') return;
             var movie = e.data && e.data.movie;
-            if (!movie || (movie.source || e.object.source) !== 'filmix') return;
-            var year = parseInt(movie.release_date || movie.first_air_date, 10) || 0;
-            var id = clean(movie.title || movie.name) + '_' + year;
-            var vote = backup(movie);
-            // оценку TMDB (просто цифра) не заменяем
-            if (vote && !/^[0-9]/.test(cache[id] || '')) store(id, vote);
-        });
+            var card = e.object.card || movie;
+            if (!movie || (card.source || movie.source || e.object.source) !== 'filmix') return;
 
+            // тот же ключ, что у постера, по которому нажали
+            var title = card.title || card.name;
+            var year = parseInt(card.release_date || card.first_air_date, 10) || 0;
+            var id = clean(title) + '_' + year;
+            var html = e.object.activity.render();
+
+            function remember() {
+                function shown(name) {
+                    var block = html.find('.rate--' + name).not('.hide');
+                    return block.children().first().text().trim();
+                }
+                // то, что видно на экране карточки; затем данные Filmix
+                var vote = backup({
+                    vote_average: shown('tmdb') || movie.vote_average,
+                    kp_rating: shown('kp') || movie.kp_rating,
+                    imdb_rating: shown('imdb') || movie.imdb_rating
+                });
+                // оценку TMDB с постера (просто цифра) не заменяем
+                if (vote && !/^[0-9]/.test(cache[id] || '')) store(id, vote);
+            }
+
+            remember();
+            // оценки могут дописаться позже
+            [1500, 4000].forEach(function (delay) {
+                setTimeout(remember, delay);
+            });
+        });
         Lampa.Listener.follow('activity', function () {
             setTimeout(scan, 700);
         });
