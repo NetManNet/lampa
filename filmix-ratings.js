@@ -16,6 +16,7 @@
     function draw(el, vote) {
         var view = $(el).find('.card__view');
         if (!vote || !view.length) return;
+        vote = vote.replace(/^\D+/, ''); // на постере только цифра
         var badge = view.find('.card__vote');
         if (!badge.length) badge = $('<div class="card__vote"></div>').appendTo(view);
         if (badge.text() === vote) return;
