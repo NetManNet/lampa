@@ -13,6 +13,25 @@
     ];
 
     var picked = false;
+    var ours = false;
+    var BACKUP = 'my_source_default'; // каталог из настроек до переключения
+
+    function restore() {
+        var saved = Lampa.Storage.get(BACKUP, '');
+        if (!saved) return;
+        ours = true;
+        Lampa.Storage.set('source', saved);
+        ours = false;
+        Lampa.Storage.set(BACKUP, '');
+    }
+
+    // сменили каталог в настройках вручную: это новый стартовый
+    Lampa.Storage.listener.follow('change', function (e) {
+        if (e.name === 'source' && !ours) Lampa.Storage.set(BACKUP, '');
+    });
+
+    // при запуске возвращаем каталог из настроек
+    restore();
 
     function available(id) {
         return id === 'tmdb' || id === 'cub' ||
@@ -25,6 +44,11 @@
             return;
         }
         picked = true;
+        // чтобы левое меню открывало тот же каталог
+        if (!Lampa.Storage.get(BACKUP, '')) Lampa.Storage.set(BACKUP, Lampa.Storage.get('source', 'tmdb'));
+        ours = true;
+        Lampa.Storage.set('source', s.id);
+        ours = false;
         showMain(s.id, s.title);
     }
 
