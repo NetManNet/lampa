@@ -41,6 +41,16 @@
     }
 
     function install() {
+        // трейлеры YouTube всегда во встроенном плеере
+        var play = Lampa.Player.play;
+        Lampa.Player.play = function (data) {
+            if (data && data.youtube && String(data.url).indexOf('youtube.com') >= 0) {
+                Lampa.Player.runas('lampa');
+                data.launch_player = 'lampa';
+            }
+            return play.apply(this, arguments);
+        };
+
         var full = Lampa.Api.full;
 
         Lampa.Api.full = function (params, oncomplete, onerror) {
